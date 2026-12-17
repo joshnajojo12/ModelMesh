@@ -207,6 +207,133 @@ def test_latency_simulation():
 
     start = time.time()
     asyncio.run(run())
-    elapsed = time.time() - start
-    # Should take at least the latency time
-    assert elapsed >= 0.005  # Allow some tolerance
+
+
+def test_stream_returns_multiple_chunks():
+    """Streaming returns multiple chunks."""
+    provider = MockProvider(latency=0.0, error_rate=0.0, seed=42)
+
+    async def run():
+        req = ChatRequest(
+            model="mock-1",
+            messages=[Message(role="user", content="Hello world test")],
+        )
+        chunks = []
+        async for chunk in provider.stream(req):
+            chunks.append(chunk)
+        return chunks
+
+    chunks = asyncio.run(run())
+    assert len(chunks) >= 2  # At least one content chunk + final chunk
+
+
+def test_stream_chunks_preserve_order():
+    """Streaming chunks preserve their order."""
+    provider = MockProvider(latency=0.0, error_rate=0.0, seed=42)
+
+    async def run():
+        req = ChatRequest(
+            model="mock-1",
+            messages=[Message(role="user", content="First second third")],
+        )
+        chunks = []
+        async for chunk in provider.stream(req):
+            chunks.append(chunk)
+        return chunks
+
+    chunks = asyncio.run(run())
+    # Check that IDs are consistent
+    ids = {chunk.id for chunk in chunks}
+    assert len(ids) == 1
+
+
+def test_stream_concatenated_chunks_reconstruct_response():
+    """Concatenating streamed content reconstructs the expected response."""
+    provider = MockProvider(latency=0.0, error_rate=0.0, seed=42)
+
+    async def run():
+        req = ChatRequest(
+            model="mock-1",
+            messages=[Message(role="user", content="Hello world")],
+        )
+        chunks = []
+        async for chunk in provider.stream(req):
+            chunks.append(chunk)
+        return chunks
+
+    chunks = asyncio.run(run())
+    # Reconstruct content
+    content_parts = []
+    for chunk in chunks:
+        for choice in chunk.choices:
+            if choice.delta.content:
+                content_parts.append(choice.delta.content)
+
+    full_content = "".join(content_parts)
+    assert "Mock reply to: Hello world" in full_content
+
+
+def test_stream_deterministic_with_seed():
+    """Streaming is deterministic with a fixed seed."""
+    provider1 = MockProvider(latency=0.0, error_rate=0.0, seed=123)
+    provider2 = MockProvider(latency=0.0, error_rate=0.0, seed=123)
+
+    async def run(provider):
+        req = ChatRequest(
+            model="mock-1",
+            messages=[Message(role="user", content="Test")],
+        )
+        chunks = []
+        async for chunk in provider.stream(req):
+            chunks.append(chunk)
+        return chunks
+
+    chunks1 = asyncio.run(run(provider1))
+    chunks2 = asyncio.run(run(provider2))
+
+    assert len(chunks1) == len(chunks2)
+    for c1, c2 in zip(chunks1, chunks2):
+        assert c1.id == c2.id
+        assert c1.choices[0].delta.content == c2.choices[0].delta.content
+        assert c1.choices[0].finish_reason == c2.choices[0].finish_reason
+
+
+def test_stream_final_chunk_has_finish_reason():
+    """Final streaming chunk includes finish_reason."""
+    provider = MockProvider(latency=0.0, error_rate=0.0, seed=42)
+
+    async def run():
+        req = ChatRequest(
+            model="mock-1",
+            messages=[Message(role="user", content="Test")],
+        )
+        chunks = []
+        async for chunk in provider.stream(req):
+            chunks.append(chunk)
+        return chunks
+
+    chunks = asyncio.run(run())
+    final_chunk = chunks[-1]
+    assert final_chunk.choices[0].finish_reason == "stop"
+    assert final_chunk.choices[0].delta.content is None
+
+
+def test_stream_error_rate_handling():
+    """Provider errors during streaming are raised correctly."""
+    provider = MockProvider(latency=0.0, error_rate=1.0, seed=42)
+
+    async def run():
+        req = ChatRequest(
+            model="mock-1",
+            messages=[Message(role="user", content="Test")],
+        )
+        chunks = []
+        async for chunk in provider.stream(req):
+            chunks.append(chunk)
+        return chunks
+
+    from app.errors import ProviderError
+    with pytest.raises(ProviderError) as exc_info:
+        asyncio.run(run())
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.retryable is True

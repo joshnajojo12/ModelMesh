@@ -176,8 +176,8 @@ def test_error_bodies_follow_standard_structure():
     assert "type" in err
 
 
-def test_stream_true_returns_400():
-    """stream=true returns 400 with appropriate error."""
+def test_stream_true_returns_sse():
+    """stream=true returns SSE streaming response."""
     response = client.post(
         "/v1/chat/completions",
         json={
@@ -186,10 +186,221 @@ def test_stream_true_returns_400():
             "stream": True,
         },
     )
-    assert response.status_code == 400
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/event-stream; charset=utf-8"
+    content = response.text
+    # Verify SSE format
+    assert "data:" in content
+    assert "[DONE]" in content
+    # Verify chunk structure
+    lines = content.strip().split("\n")
+    # First line should be a data chunk
+    assert lines[0].startswith("data:")
+    # Last line should be [DONE]
+    assert lines[-1].strip() == "data: [DONE]"
+
+
+def test_stream_chunk_structure():
+    """Streaming chunks have correct OpenAI-compatible structure."""
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "auto",
+            "messages": [{"role": "user", "content": "Hello world"}],
+            "stream": True,
+        },
+    )
+    assert response.status_code == 200
+    content = response.text
+    lines = content.strip().split("\n")
+
+    # Parse data lines
+    data_lines = [line[6:] for line in lines if line.startswith("data: ")]
+
+    # Verify at least one content chunk before [DONE]
+    assert len(data_lines) >= 2  # At least one content chunk + [DONE]
+
+    # Verify all chunks except [DONE] are valid JSON
+    for chunk_data in data_lines[:-1]:  # Exclude [DONE]
+        import json
+        chunk = json.loads(chunk_data)
+        assert chunk["object"] == "chat.completion.chunk"
+        assert "id" in chunk
+        assert "model" in chunk
+        assert "choices" in chunk
+        assert len(chunk["choices"]) == 1
+        assert chunk["choices"][0]["index"] == 0
+        assert "delta" in chunk["choices"][0]
+
+    # Verify final chunk has finish_reason
+    final_chunk = json.loads(data_lines[-2])  # Second to last (before [DONE])
+    assert final_chunk["choices"][0]["finish_reason"] == "stop"
+    assert final_chunk["choices"][0]["delta"]["content"] is None
+
+
+def test_stream_consistent_id():
+    """Completion ID remains consistent across all streaming chunks."""
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "auto",
+            "messages": [{"role": "user", "content": "Test"}],
+            "stream": True,
+        },
+    )
+    assert response.status_code == 200
+    content = response.text
+    lines = content.strip().split("\n")
+
+    data_lines = [line[6:] for line in lines if line.startswith("data: ")]
+
+    # All content chunks should have the same ID
+    ids = set()
+    for chunk_data in data_lines[:-1]:  # Exclude [DONE]
+        import json
+        chunk = json.loads(chunk_data)
+        ids.add(chunk["id"])
+
+    assert len(ids) == 1, f"Expected 1 unique ID, got {len(ids)}: {ids}"
+    assert list(ids)[0].startswith("chatcmpl-")
+
+
+def test_stream_model_consistent():
+    """Model name remains consistent across streaming chunks."""
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "mock-1",
+            "messages": [{"role": "user", "content": "Test"}],
+            "stream": True,
+        },
+    )
+    assert response.status_code == 200
+    content = response.text
+    lines = content.strip().split("\n")
+
+    data_lines = [line[6:] for line in lines if line.startswith("data: ")]
+
+    models = set()
+    for chunk_data in data_lines[:-1]:
+        import json
+        chunk = json.loads(chunk_data)
+        models.add(chunk["model"])
+
+    assert len(models) == 1
+    assert "mock-1" in models
+
+
+def test_stream_content_reconstructed():
+    """Concatenating streamed content reconstructs the full response."""
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "auto",
+            "messages": [{"role": "user", "content": "Test message"}],
+            "stream": True,
+        },
+    )
+    assert response.status_code == 200
+    content = response.text
+    lines = content.strip().split("\n")
+
+    data_lines = [line[6:] for line in lines if line.startswith("data: ")]
+
+    # Reconstruct content from chunks
+    full_content = ""
+    for chunk_data in data_lines[:-1]:  # Exclude [DONE]
+        import json
+        chunk = json.loads(chunk_data)
+        delta = chunk["choices"][0]["delta"]
+        if delta.get("content"):
+            full_content += delta["content"]
+
+    assert "Mock reply to: Test message" in full_content
+
+
+def test_stream_false_preserves_behavior():
+    """stream=false retains existing non-streaming behavior."""
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "auto",
+            "messages": [{"role": "user", "content": "Test"}],
+            "stream": False,
+        },
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["object"] == "chat.completion"
+    assert data["model"] == "mock-1"
+    assert "choices" in data
+    assert "usage" in data
+    # Not SSE
+    assert response.headers.get("content-type", "").startswith("application/json")
+
+
+def test_stream_unknown_model_returns_404():
+    """Unknown model in streaming request returns 404."""
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "unknown-model",
+            "messages": [{"role": "user", "content": "Test"}],
+            "stream": True,
+        },
+    )
+    assert response.status_code == 404
     data = response.json()
     assert "error" in data
-    assert "stream" in data["error"]["message"].lower()
+    assert data["error"]["type"] == "not_found_error"
+
+
+def test_stream_invalid_body_returns_422():
+    """Invalid body in streaming request returns 422."""
+    response = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "auto",
+            "messages": [],
+            "stream": True,
+        },
+    )
+    assert response.status_code == 422
+    data = response.json()
+    assert "error" in data
+    assert data["error"]["type"] == "invalid_request_error"
+
+
+def test_stream_failing_provider_error_handling():
+    """Streaming with failing provider raises 503 before streaming starts."""
+    # Create a test registry with a failing provider
+    test_registry = ProviderRegistry()
+    test_registry._providers.clear()
+    test_registry._model_to_provider.clear()
+    failing_provider = MockProvider(latency=0.0, error_rate=1.0, seed=42)
+    test_registry.register(failing_provider)
+
+    # Temporarily replace the global registry instance
+    from app.providers.registry import registry as global_registry
+    original_providers = global_registry._providers
+    original_model_map = global_registry._model_to_provider
+    global_registry._providers = test_registry._providers
+    global_registry._model_to_provider = test_registry._model_to_provider
+
+    try:
+        response = client.post(
+            "/v1/chat/completions",
+            json={"model": "auto", "messages": [{"role": "user", "content": "Hi"}], "stream": True},
+        )
+        # Should return 503 because error happens before streaming starts
+        assert response.status_code == 503
+        data = response.json()
+        assert "error" in data
+        assert data["error"]["type"] == "api_error"
+    finally:
+        # Restore original registry
+        global_registry._providers = original_providers
+        global_registry._model_to_provider = original_model_map
 
 
 def test_failing_mock_provider_returns_503():

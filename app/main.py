@@ -2,10 +2,11 @@
 
 import logging
 from contextlib import asynccontextmanager
+from typing import AsyncGenerator
 from fastapi import FastAPI, Request, HTTPException, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.exceptions import RequestValidationError
-from app.schemas import ChatRequest, ModelList, ModelInfo
+from app.schemas import ChatRequest, ModelList, ModelInfo, ChatCompletionChunk
 from app.errors import ProviderError, format_openai_error, ERROR_INVALID_REQUEST, ERROR_API, ERROR_NOT_FOUND
 from app.providers.registry import registry
 
@@ -123,20 +124,71 @@ async def list_models():
     )
 
 
+async def _generate_sse_events(provider_stream) -> AsyncGenerator[str, None]:
+    """Generate SSE-formatted events from provider stream."""
+    async for chunk in provider_stream:
+        # Convert chunk to SSE format
+        yield f"data: {chunk.model_dump_json()}\n\n"
+    # End of stream marker
+    yield "data: [DONE]\n\n"
+
+
 # Chat completions endpoint
 @app.post("/v1/chat/completions")
 async def chat_completions(request: ChatRequest):
     """OpenAI-compatible chat completions endpoint."""
-    # Streaming not yet implemented
-    if request.stream:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Streaming is not yet implemented",
-        )
-
     # Resolve model to provider
     provider = registry.resolve_model(request.model)
 
-    # Execute chat completion
+    if request.stream:
+        # Create the stream generator
+        stream_gen = provider.stream(request)
+
+        # Prime the generator to catch any immediate errors before sending HTTP headers
+        try:
+            first_chunk = await stream_gen.__anext__()
+        except ProviderError as e:
+            # Provider failed before streaming started - return error response
+            logger.warning(f"Provider error before streaming: {e.message}")
+            return JSONResponse(
+                status_code=e.status_code,
+                content=format_openai_error(
+                    message=e.message,
+                    error_type=e.error_type,
+                ),
+            )
+        except StopAsyncIteration:
+            # Empty stream - return empty completion
+            first_chunk = None
+        except Exception as e:
+            logger.exception("Unexpected error before streaming")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Internal server error",
+            )
+
+        async def event_generator():
+            try:
+                if first_chunk is not None:
+                    # Yield the first chunk we already fetched
+                    yield f"data: {first_chunk.model_dump_json()}\n\n"
+                # Then yield the rest
+                async for event in _generate_sse_events(stream_gen):
+                    yield event
+            except Exception as e:
+                logger.exception("Unexpected error during streaming")
+                # Can't change status after headers sent, just end stream
+                yield "data: [DONE]\n\n"
+
+        return StreamingResponse(
+            event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+            },
+        )
+
+    # Non-streaming response
     response = await provider.chat(request)
     return response

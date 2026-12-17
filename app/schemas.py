@@ -7,6 +7,7 @@ https://platform.openai.com/docs/api-reference/chat/object
 from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 import time
+from typing import AsyncGenerator
 
 
 class Message(BaseModel):
@@ -110,3 +111,28 @@ class ModelList(BaseModel):
 
     object: Literal["list"] = "list"
     data: list[ModelInfo]
+
+
+class DeltaMessage(BaseModel):
+    """Delta message for streaming chunks."""
+
+    role: Optional[Literal["assistant"]] = None
+    content: Optional[str] = None
+
+
+class ChunkChoice(BaseModel):
+    """Single choice in a streaming chunk."""
+
+    index: int = 0
+    delta: DeltaMessage
+    finish_reason: Optional[Literal["stop", "length", "tool_calls", "content_filter", "error"]] = None
+
+
+class ChatCompletionChunk(BaseModel):
+    """OpenAI-compatible streaming chunk response."""
+
+    id: str
+    object: Literal["chat.completion.chunk"] = "chat.completion.chunk"
+    created: int = Field(default_factory=lambda: int(time.time()))
+    model: str
+    choices: list[ChunkChoice]

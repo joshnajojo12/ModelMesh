@@ -14,6 +14,9 @@ from app.schemas import (
     Usage,
     ModelInfo,
     ModelList,
+    DeltaMessage,
+    ChunkChoice,
+    ChatCompletionChunk,
 )
 from app.errors import (
     ProviderError,
@@ -40,6 +43,9 @@ __all__ = [
     "Usage",
     "ModelInfo",
     "ModelList",
+    "DeltaMessage",
+    "ChunkChoice",
+    "ChatCompletionChunk",
     # Errors
     "ProviderError",
     "format_openai_error",

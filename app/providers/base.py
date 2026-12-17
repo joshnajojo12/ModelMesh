@@ -1,7 +1,8 @@
 """Abstract provider interface."""
 
 from abc import ABC, abstractmethod
-from app.schemas import ChatRequest, ChatCompletionResponse
+from typing import AsyncGenerator
+from app.schemas import ChatRequest, ChatCompletionResponse, ChatCompletionChunk
 from app.errors import ProviderError
 
 
@@ -26,10 +27,11 @@ class Provider(ABC):
         ...
 
     @abstractmethod
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatCompletionChunk, None]:
+        """Execute a streaming chat completion request."""
+        ...
+
+    @abstractmethod
     async def health(self) -> bool:
         """Check provider health."""
         ...
-
-    # TODO(P2): Add streaming support
-    # async def stream(self, request: ChatRequest) -> AsyncGenerator[str, None]:
-    #     ...

@@ -3,9 +3,18 @@
 import asyncio
 import random
 import time
-from typing import Optional
+from typing import Optional, AsyncGenerator
 from app.providers.base import Provider
-from app.schemas import ChatRequest, ChatCompletionResponse, Choice, ChatCompletionMessage, Usage
+from app.schemas import (
+    ChatRequest,
+    ChatCompletionResponse,
+    Choice,
+    ChatCompletionMessage,
+    Usage,
+    ChatCompletionChunk,
+    DeltaMessage,
+    ChunkChoice,
+)
 from app.errors import ProviderError
 
 
@@ -59,6 +68,71 @@ class MockProvider(Provider):
 
         # Build response
         return self._build_response(request)
+
+    async def stream(self, request: ChatRequest) -> AsyncGenerator[ChatCompletionChunk, None]:
+        """Process a streaming chat completion request."""
+        # Simulate latency
+        if self._latency > 0:
+            await asyncio.sleep(self._latency)
+
+        # Simulate random failure
+        if self._error_rate > 0 and self._rng.random() < self._error_rate:
+            raise ProviderError(
+                message="mock provider failure",
+                status_code=503,
+                retryable=True,
+                error_type="api_error",
+            )
+
+        # Build the full response content
+        user_content = self._extract_last_user_message(request.messages)
+        if user_content is None:
+            user_content = request.messages[-1].content if request.messages else "(empty)"
+        response_content = f"Mock reply to: {user_content}"
+
+        # Generate stable ID for the streaming session
+        chat_id = f"chatcmpl-{self._rng.getrandbits(96):024x}"
+
+        # Stream content in chunks (word by word for realistic streaming)
+        words = response_content.split()
+        accumulated = ""
+
+        for i, word in enumerate(words):
+            # Yield a chunk with this word
+            chunk = ChatCompletionChunk(
+                id=chat_id,
+                model=self.model_id,
+                choices=[
+                    ChunkChoice(
+                        index=0,
+                        delta=DeltaMessage(
+                            role="assistant" if i == 0 else None,
+                            content=word + (" " if i < len(words) - 1 else ""),
+                        ),
+                        finish_reason=None,
+                    )
+                ],
+            )
+            yield chunk
+            accumulated += word + (" " if i < len(words) - 1 else "")
+
+            # Small delay between chunks for realism
+            if self._latency > 0:
+                await asyncio.sleep(self._latency / max(1, len(words)))
+
+        # Final chunk with finish_reason
+        final_chunk = ChatCompletionChunk(
+            id=chat_id,
+            model=self.model_id,
+            choices=[
+                ChunkChoice(
+                    index=0,
+                    delta=DeltaMessage(),
+                    finish_reason="stop",
+                )
+            ],
+        )
+        yield final_chunk
 
     def _build_response(self, request: ChatRequest) -> ChatCompletionResponse:
         """Construct the chat completion response."""
