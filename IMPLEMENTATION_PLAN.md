@@ -1,4 +1,4 @@
-# Implementation Plan - Phase P0 + P1 + P2 (COMPLETED)
+# Implementation Plan - Phase P0 + P1 + P2 + P3 (COMPLETED)
 
 ## Step 1: Foundation Files ✓
 1. app/config.py - Configuration with python-dotenv
@@ -35,10 +35,10 @@
 24. try_openai_sdk.py
 
 ## Step 6: Verification ✓
-- Run tests: 61 passed
+- Run tests: 74 passed
 - Compile check: successful
 - Generate requirements.lock: done
-- Git init and commits: 4 logical commits created
+- Git init and commits: 5 logical commits created
 
 ## P2 Streaming Implementation Details
 - Added streaming chunk schemas: DeltaMessage, ChunkChoice, ChatCompletionChunk
@@ -49,3 +49,20 @@
 - Post-streaming error handling: graceful stream termination
 - All previous non-streaming functionality preserved
 - OpenAI SDK streaming verified working
+
+## P3 Configuration & Authentication Implementation Details
+- Centralized configuration in app/config.py with validation
+- Server settings: HOST, PORT, LOG_LEVEL
+- Provider settings: DEFAULT_PROVIDER, MOCK_LATENCY_SECONDS, MOCK_ERROR_RATE
+- Gateway auth settings: REQUIRE_AUTH, MODELMESH_API_KEYS, API_KEYS_FILE, KEY_HASH_ALGORITHM, API_KEY_PREFIX, DEV_MODE
+- Virtual API keys stored as SHA-256 hashes (never plaintext)
+- Constant-time comparison using secrets.compare_digest
+- Dev mode auto-generates API key for local testing
+- Auth middleware + FastAPI dependency for route-level auth
+- Public endpoints: /health, /dev/api-key, /docs, /openapi.json, /redoc
+- Protected endpoints: /v1/models, /v1/chat/completions
+- Normalized error handling with OpenAI-compatible error envelopes
+- Error types: authentication_error, invalid_request_error, not_found_error, api_error
+- All errors use proper HTTP status codes (401, 404, 422, 500, etc.)
+- No secrets leaked in logs or responses
+- OpenAI SDK verified working with virtual API keys

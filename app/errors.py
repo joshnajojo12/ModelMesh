@@ -20,6 +20,21 @@ class ProviderError(Exception):
         self.error_type = error_type
 
 
+class AuthenticationError(Exception):
+    """Authentication error with OpenAI-compatible fields."""
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 401,
+        code: str = "invalid_api_key",
+    ):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.code = code
+
+
 def format_openai_error(
     message: str,
     error_type: str = "api_error",
@@ -41,3 +56,4 @@ def format_openai_error(
 ERROR_INVALID_REQUEST = "invalid_request_error"
 ERROR_API = "api_error"
 ERROR_NOT_FOUND = "not_found_error"
+ERROR_AUTHENTICATION = "authentication_error"

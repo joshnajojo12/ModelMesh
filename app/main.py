@@ -3,12 +3,14 @@
 import logging
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
-from fastapi import FastAPI, Request, HTTPException, status
+from fastapi import FastAPI, Request, HTTPException, status, Depends
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.exceptions import RequestValidationError
 from app.schemas import ChatRequest, ModelList, ModelInfo, ChatCompletionChunk
 from app.errors import ProviderError, format_openai_error, ERROR_INVALID_REQUEST, ERROR_API, ERROR_NOT_FOUND
 from app.providers.registry import registry
+from app.auth import AuthMiddleware, verify_api_key
+from app.config import DEV_API_KEY, REQUIRE_AUTH
 
 # Configure logging
 logging.basicConfig(
@@ -32,6 +34,9 @@ app = FastAPI(
     description="OpenAI-compatible multi-provider LLM gateway",
     lifespan=lifespan,
 )
+
+# Add authentication middleware
+app.add_middleware(AuthMiddleware)
 
 
 # Exception handlers
@@ -111,9 +116,18 @@ async def health():
     }
 
 
+# Dev endpoint to show the API key for local testing
+@app.get("/dev/api-key")
+async def dev_api_key():
+    """Return the development API key for local testing."""
+    if DEV_API_KEY:
+        return {"api_key": DEV_API_KEY, "prefix": "Bearer "}
+    return {"message": "No dev API key configured. Set MODELMESH_API_KEYS or enable DEV_MODE."}
+
+
 # Models endpoint
 @app.get("/v1/models", response_model=ModelList)
-async def list_models():
+async def list_models(api_key: str = Depends(verify_api_key)):
     """List available models."""
     models = registry.list_models()
     return ModelList(
@@ -135,7 +149,7 @@ async def _generate_sse_events(provider_stream) -> AsyncGenerator[str, None]:
 
 # Chat completions endpoint
 @app.post("/v1/chat/completions")
-async def chat_completions(request: ChatRequest):
+async def chat_completions(request: ChatRequest, api_key: str = Depends(verify_api_key)):
     """OpenAI-compatible chat completions endpoint."""
     # Resolve model to provider
     provider = registry.resolve_model(request.model)
