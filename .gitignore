@@ -36,5 +36,17 @@ Thumbs.db
 
 # Database
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
+data/
+
+# Benchmark output artifacts
+benchmarks/reports/
+*.benchmark.json
+
+# Frontend Node dependencies
+node_modules/
+dashboard/node_modules/
+dashboard/dist/

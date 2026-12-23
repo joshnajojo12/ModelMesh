@@ -47,6 +47,33 @@ class MockProvider(Provider):
         self._error_rate = error_rate
         self._rng = random.Random(seed)
 
+    def is_configured(self) -> bool:
+        """Mock provider requires no external credentials."""
+        return True
+
+    def get_capabilities(self):
+        from app.routing.models import ModelCapability
+
+        return [
+            ModelCapability(
+                model_id=self.model_id,
+                provider=self.name,
+                context_window=4096,
+                supported_input_modalities=["text"],
+                supported_output_modalities=["text"],
+                supported_parameters=["temperature", "top_p", "max_tokens", "stop", "seed"],
+                supports_streaming=True,
+                task_suitability={
+                    "general_chat": 0.5,
+                    "coding": 0.2,
+                    "reasoning": 0.2,
+                    "summarization": 0.3,
+                },
+                is_available=True,
+                source="configured",
+            )
+        ]
+
     async def health(self) -> bool:
         """Mock provider is always healthy."""
         return True

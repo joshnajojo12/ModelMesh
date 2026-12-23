@@ -35,6 +35,25 @@ class AuthenticationError(Exception):
         self.code = code
 
 
+class RateLimitError(Exception):
+    """Rate limit or quota exceeded error with OpenAI-compatible fields and Retry-After."""
+
+    def __init__(
+        self,
+        message: str,
+        status_code: int = 429,
+        error_type: str = "rate_limit_error",
+        code: str = "rate_limit_exceeded",
+        retry_after: Optional[int] = None,
+    ):
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.error_type = error_type
+        self.code = code
+        self.retry_after = retry_after
+
+
 def format_openai_error(
     message: str,
     error_type: str = "api_error",

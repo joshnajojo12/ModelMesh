@@ -4,7 +4,7 @@ Reference: OpenAI Chat Completions API
 https://platform.openai.com/docs/api-reference/chat/object
 """
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional, Union
 from pydantic import BaseModel, Field, field_validator
 import time
 from typing import AsyncGenerator
@@ -26,6 +26,12 @@ class ChatRequest(BaseModel):
     temperature: Optional[float] = None
     max_tokens: Optional[int] = None
     top_p: Optional[float] = None
+    stop: Optional[Union[str, list[str]]] = None
+    presence_penalty: Optional[float] = None
+    frequency_penalty: Optional[float] = None
+    response_format: Optional[dict[str, Any]] = None
+    seed: Optional[int] = None
+    stream_options: Optional[dict] = None
 
     @field_validator("temperature")
     @classmethod
@@ -136,3 +142,4 @@ class ChatCompletionChunk(BaseModel):
     created: int = Field(default_factory=lambda: int(time.time()))
     model: str
     choices: list[ChunkChoice]
+    usage: Optional[Usage] = None
